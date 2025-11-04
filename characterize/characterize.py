@@ -72,6 +72,9 @@ TAG_MAP = {
 
 EXIFTOOL_DATE_FMT = "%Y:%m:%d %H:%M:%S%z"
 
+# Optimization: Pre-compile regex pattern to avoid repeated compilation
+UNC_PATH_REGEX_COMPILED = re.compile(UNC_PATH_REGEX)
+
 
 def build_key(input_string: str) -> str:
     list_string = list(input_string)
@@ -140,6 +143,8 @@ class Characterize(ServiceBase):
         # Don't print to stdout, use our logger via callback
         hachoir_logger.use_print = False
         hachoir_logger.on_new_message = self.hachoir_logger_callback
+        # Optimization: Cache config value to avoid repeated lookups
+        self._heur2_days = self.config.get("heur2_flag_more_recent_than_days", 3)
 
     def execute(self, request: ServiceRequest) -> None:
         request.result = Result()
@@ -379,7 +384,7 @@ class Characterize(ServiceBase):
 
         if request.task.depth != 0:
             heur2_earliest_ts = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
-                days=self.config.get("heur2_flag_more_recent_than_days", 3)
+                days=self._heur2_days
             )
             heur2_latest_ts = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2)
             recent_timestamps = []
@@ -449,7 +454,7 @@ class Characterize(ServiceBase):
             deceptive_icons = ["wordpad.exe", "shell32.dll", "explorer.exe", "msedge.exe"]
 
             lnk_result_section.add_tag("file.shortcut.icon_location", features["data"]["icon_location"])
-            if re.match(UNC_PATH_REGEX, features["data"]["icon_location"]):
+            if UNC_PATH_REGEX_COMPILED.match(features["data"]["icon_location"]):
                 unc_found["icon_location"] = features["data"]["icon_location"]
             if any(
                 features["data"]["icon_location"].lower().strip('"').strip("'").endswith(x)
@@ -464,7 +469,7 @@ class Characterize(ServiceBase):
         lnk_result_section.add_tag("file.shortcut.command_line", f"{filename_extracted} {cla}".strip())
 
         data_fullpath = ntpath.realpath(ntpath.join(str(features["data"].get("working_directory", "")).strip(), rp))
-        if re.match(UNC_PATH_REGEX, data_fullpath):
+        if UNC_PATH_REGEX_COMPILED.match(data_fullpath):
             unc_found["data_fullpath"] = data_fullpath
         if features["link_info"].get("location", "") == "Network":
             link_info_fullpath = ntpath.realpath(
@@ -473,10 +478,10 @@ class Characterize(ServiceBase):
                     features["link_info"].get("common_path_suffix", ""),
                 )
             )
-            if re.match(UNC_PATH_REGEX, link_info_fullpath):
+            if UNC_PATH_REGEX_COMPILED.match(link_info_fullpath):
                 unc_found["link_info_fullpath"] = link_info_fullpath
         for k, v in extra_targets.items():
-            if re.match(UNC_PATH_REGEX, v):
+            if UNC_PATH_REGEX_COMPILED.match(v):
                 unc_found[k] = v
         if unc_found:
             heur = Heuristic(10)
